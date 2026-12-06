@@ -1378,7 +1378,8 @@ private Json parseJsonImpl(bool wrapped, R)(ref R range, scope int* line, string
 			bool is_float;
 			auto num = skipNumber(tokenRange(), is_float, is_long_overflow);
 			if( is_float ) {
-				ret = to!double(num);
+				static if (is(typeof(num) : const(char)[])) ret = parseDecimal(num);
+				else ret = to!double(num);
 			} else if (is_long_overflow) {
 				ret = () @trusted { return BigInt(num.to!string); } ();
 			} else {
@@ -2756,6 +2757,40 @@ private string jsonUnescape(R)(ref R range)
 		}
 	}
 	return ret.data;
+}
+
+// skipNumber has already validated the token. For a short fixed-point decimal,
+// both operands are exact in binary64, leaving just the division to round.
+private double parseDecimal(const(char)[] token) @safe
+{
+	static immutable double[18] powersOfTen = [
+		1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8,
+		1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17
+	];
+	if (token.length > powersOfTen.length) return to!double(token);
+
+	bool negative = token[0] == '-';
+	ulong coefficient;
+	size_t fractionalDigits;
+	bool afterPoint;
+	foreach (ch; token[negative ? 1 : 0 .. $]) {
+		if (ch == '.') {
+			afterPoint = true;
+		} else if (ch >= '0' && ch <= '9') {
+			coefficient = coefficient * 10 + (ch - '0');
+			if (afterPoint) ++fractionalDigits;
+		} else return to!double(token); // exponent
+	}
+	if (coefficient > (1UL << double.mant_dig)) return to!double(token);
+	double value = cast(double)coefficient / powersOfTen[fractionalDigits];
+	return negative ? -value : value;
+}
+
+@safe unittest {
+	import std.math : signbit;
+	assert(parseJsonString("51.72316820400005").get!double == 0x1.9dc90c694d7f9p+5);
+	assert(signbit(parseJsonString("-0.0").get!double));
+	assert(parseJsonString("5e-324").get!double == 0x1p-1074);
 }
 
 private auto skipNumber(R)(ref R s, out bool is_float, out bool is_long_overflow) @safe
