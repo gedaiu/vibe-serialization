@@ -2893,8 +2893,13 @@ private void skipWhitespace(R)(ref R s, int* line = null)
 	}
 }
 
-private enum isStringByCodeUnit(R) = is(typeof(R.init.source) S) && isNarrowString!S
-	&& is(R == typeof(S.init.byCodeUnit));
+private template isStringByCodeUnit(R)
+{
+	static if (is(typeof(R.init.source) S))
+		enum isStringByCodeUnit = isNarrowString!S && is(R == typeof(S.init.byCodeUnit));
+	else
+		enum isStringByCodeUnit = false;
+}
 
 private bool isDigit(dchar ch) @safe nothrow pure { return ch >= '0' && ch <= '9'; }
 
