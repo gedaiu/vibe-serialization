@@ -2326,7 +2326,7 @@ struct JsonStringSerializer(R, bool pretty = false)
 					value.toString((scope s) { m_range.put(s); }, "%d");
 				else value.toString(m_range, "%d");
 			} ();
-			else static if (is(UT : real)) value == value ? m_range.formattedWriteFixed!32("%.16g", value) : m_range.put("null");
+			else static if (is(UT : real)) value == value ? m_range.putFloatingPoint(value) : m_range.put("null");
 			else static if (is(UT : const(char)[])) {
 				m_range.put('"');
 				m_range.jsonEscape(value);
@@ -2644,6 +2644,33 @@ unittest
 	assert(serializeToJsonString(f) == `{"bar":null}`);
 }
 
+/// True when the text parses to exactly the given double, false when it differs or is out of range.
+bool parsesBackTo(ref char[] text, double expected)
+@safe nothrow {
+	try return text.parse!double == expected;
+	catch (Exception) return false;
+}
+
+/// Writes a number with 16 significant digits, or 17 when 16 do not parse back to the same double.
+void putFloatingPoint(R, T)(ref R dst, T value)
+@safe {
+	import std.format : formattedWrite;
+	import vibe.container.internal.appender : FixedAppender;
+
+	FixedAppender!(char[], 32) buffer;
+	buffer.formattedWrite("%.16g", value).assumeWontThrow;
+
+	static if (is(immutable(T) == immutable(double))) {
+		char[] text = buffer.data;
+		if (!text.parsesBackTo(value)) {
+			buffer.clear();
+			buffer.formattedWrite("%.17g", value).assumeWontThrow;
+		}
+	}
+
+	dst.put(buffer.data);
+}
+
 /**
 	Writes the given JSON object as a JSON string into the destination range.
 
@@ -2684,7 +2711,7 @@ void writeJsonString(R, bool pretty = false)(ref R dst, in Json json, size_t lev
 			if (d != d)
 				dst.put("null"); // JSON has no NaN value so set null
 			else
-				formattedWriteFixed!32(dst, "%.16g", d);
+				dst.putFloatingPoint(d);
 			break;
 		case Json.Type.string:
 			dst.put('\"');
@@ -2806,6 +2833,46 @@ unittest {
 	assert(d != d);
 	deserializeJson(d, Json(null)); // Json.undefined should deserialize to nan
 	assert(d != d);
+}
+
+
+unittest { // doubles keep their value through a write and parse round trip
+	double sum = 0.1;
+	sum += 0.2;
+
+	foreach (value; [13.404953999999998, sum, double.max, double.min_normal, 52.520008000000004, -52.516274999999986]) {
+		auto viaJson = parseJsonString(Json(value).toString()).get!double;
+		assert(viaJson == value, "Json.toString lost precision for " ~ Json(value).toString());
+
+		auto viaSerializer = deserializeJson!double(serializeToJsonString(value));
+		assert(viaSerializer == value, "serializeToJsonString lost precision for " ~ serializeToJsonString(value));
+	}
+}
+
+unittest { // 17 digits are written when 16 are not enough
+	double sum = 0.1;
+	sum += 0.2;
+
+	assert(Json(sum).toString() == "0.30000000000000004");
+	assert(serializeToJsonString(sum) == "0.30000000000000004");
+}
+
+unittest { // the short text is kept when 16 digits are enough
+	assert(serializeToJsonString(13.404954) == "13.404954");
+	assert(serializeToJsonString(0.1) == "0.1");
+	assert(serializeToJsonString(1.5) == "1.5");
+	assert(serializeToJsonString(100.0) == "100");
+	assert(serializeToJsonString(1e300) == "1e+300");
+	assert(Json(13.404954).toString() == "13.404954");
+	assert(Json(100.0).toString() == "100");
+	assert(Json(1e300).toString() == "1e+300");
+}
+
+unittest { // float values keep their current text
+	assert(serializeToJsonString(1.1f) == "1.100000023841858");
+	assert(Json(1.1f).toString() == "1.1");
+	assert(serializeToJsonString(float.nan) == "null");
+	assert(Json(double.nan).toString() == "null");
 }
 
 
