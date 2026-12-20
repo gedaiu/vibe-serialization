@@ -2651,24 +2651,26 @@ bool parsesBackTo(ref char[] text, double expected)
 	catch (Exception) return false;
 }
 
+/// Formats a double with the C runtime into the buffer and returns the written text.
+char[] formatDouble(return ref char[32] buffer, const(char)* format, double value)
+@trusted nothrow @nogc {
+	import core.stdc.stdio : snprintf;
+
+	return buffer[0 .. snprintf(buffer.ptr, buffer.length, format, value)];
+}
+
 /// Writes a number with 16 significant digits, or 17 when 16 do not parse back to the same double.
 void putFloatingPoint(R, T)(ref R dst, T value)
 @safe {
-	import std.format : formattedWrite;
-	import vibe.container.internal.appender : FixedAppender;
-
-	FixedAppender!(char[], 32) buffer;
-	buffer.formattedWrite("%.16g", value).assumeWontThrow;
-
 	static if (is(immutable(T) == immutable(double))) {
-		char[] text = buffer.data;
-		if (!text.parsesBackTo(value)) {
-			buffer.clear();
-			buffer.formattedWrite("%.17g", value).assumeWontThrow;
-		}
-	}
+		char[32] buffer = void;
+		char[] text = buffer.formatDouble("%.16g", value);
+		char[] unparsed = text;
 
-	dst.put(buffer.data);
+		dst.put(unparsed.parsesBackTo(value) ? text : buffer.formatDouble("%.17g", value));
+	} else {
+		dst.formattedWriteFixed!32("%.16g", value);
+	}
 }
 
 /**
